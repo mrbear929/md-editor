@@ -1,0 +1,952 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Markdown Visualizer</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.min.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; height: 100vh; display: flex; flex-direction: column; }
+
+/* Thin, subtle scrollbars */
+.editor-pane::-webkit-scrollbar, .preview-pane::-webkit-scrollbar { width: 4px; }
+.editor-pane::-webkit-scrollbar-track, .preview-pane::-webkit-scrollbar-track { background: transparent; }
+.editor-pane::-webkit-scrollbar-thumb, .preview-pane::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.15); border-radius: 4px; }
+.editor-pane::-webkit-scrollbar-thumb:hover, .preview-pane::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.3); }
+
+/* Toolbar */
+.toolbar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 20px; background: #24292e; color: #fff;
+}
+.toolbar h1 { font-size: 16px; font-weight: 600; white-space: nowrap; }
+.toolbar .stats {
+  font-size: 12px; color: #8b949e; white-space: nowrap; margin-left: 16px;
+}
+.btn-hamburger {
+  background: none; border: none; color: #fff; font-size: 20px; cursor: pointer;
+  padding: 4px 10px; margin-right: 8px; border-radius: 4px;
+}
+.btn-hamburger:hover { background: rgba(255,255,255,0.1); }
+.toolbar button {
+  padding: 7px 14px; border: none; border-radius: 4px;
+  font-size: 13px; font-weight: 500; cursor: pointer; transition: background 0.2s;
+  white-space: nowrap;
+}
+.file-info {
+  flex: 1; text-align: center; overflow: hidden; min-width: 0;
+}
+.file-info .file-name {
+  font-size: 14px; font-weight: 500; color: #e1e4e8;
+}
+.file-info.unsaved .file-name { color: #f0883e; }
+.file-info.unsaved .file-name::before { content: "● "; }
+.file-info.no-file .file-name { color: #8b949e; font-style: italic; }
+.btn-upload { background: #2ea44f; color: #fff; }
+.btn-upload:hover { background: #2c974b; }
+.btn-save { background: #6f42c1; color: #fff; }
+.btn-save:hover { background: #5a32a3; }
+.btn-export { background: #0366d6; color: #fff; }
+.btn-export:hover { background: #0255b3; }
+
+/* Export dropdown */
+.export-group { position: relative; display: flex; }
+.export-main { border-radius: 4px 0 0 4px; }
+.export-arrow { border-radius: 0 4px 4px 0; padding: 7px 8px; border-left: 1px solid rgba(255,255,255,0.3); }
+.export-menu {
+  display: none; position: absolute; top: 100%; right: 0; margin-top: 4px;
+  background: #fff; border: 1px solid #ddd; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  min-width: 120px; z-index: 100; overflow: hidden;
+}
+.export-menu.open { display: block; }
+.export-option {
+  padding: 8px 12px; cursor: pointer; font-size: 13px; color: #333; display: flex; align-items: center; gap: 8px;
+}
+.export-option:hover { background: #f0f0f0; }
+.export-option .check { width: 14px; font-size: 12px; color: #0366d6; }
+
+/* Panels */
+/* TOC Sidebar */
+.toc-pane {
+  width: 140px; min-width: 80px; max-width: 400px; background: #fafafa; border-right: none;
+  overflow-y: auto; padding: 8px; font-size: 12px; transition: none;
+  flex-shrink: 0; position: relative;
+}
+.toc-pane.collapsed { width: 0 !important; min-width: 0 !important; overflow: hidden; border: none; padding: 0; }
+.toc-resizer {
+  position: absolute; top: 0; right: 0; width: 4px; height: 100%;
+  cursor: col-resize; background: transparent; z-index: 20;
+}
+.toc-resizer:hover, .toc-resizer.active { background: #0366d6; }
+.toc-pane ul { list-style: none; padding: 0; margin: 0; }
+.toc-pane li { margin-bottom: 2px; }
+.toc-pane a {
+  display: block; padding: 3px 8px; color: #333; text-decoration: none;
+  border-radius: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: pointer; font-size: 11px;
+}
+.toc-pane a:hover { background: #e8e8e8; }
+.toc-pane a.h1 { font-weight: 600; }
+.toc-pane a.h2 { padding-left: 16px; }
+.toc-pane a.h3 { padding-left: 28px; color: #555; }
+.container { display: flex; flex: 1; overflow: hidden; background: #f0f0f0; position: relative; }
+.left-half { display: flex; width: 50%; overflow: hidden; padding: 10px; justify-content: space-between; }
+.right-half { display: flex; width: 50%; overflow: hidden; gap: 8px; padding: 10px; justify-content: flex-start; }
+.divider { width: 4px; background: #bbb; flex-shrink: 0; }
+.editor-pane { flex: none; width: 8.5in; background: #fff; padding: 0; overflow-y: auto; border-radius: 3px; box-shadow: 0 1px 4px rgba(0,0,0,0.1); direction: rtl; }
+.editor-content {
+  width: 100%; min-height: 11in; border: none; outline: none;
+  padding: 0.5in; font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 12px; line-height: 1.5; background: #fff; color: #24292e;
+  tab-size: 2; border-radius: 3px; white-space: pre-wrap; word-wrap: break-word;
+  direction: ltr;
+}
+.preview-pane { flex: none; width: 8.5in; background: #fff; padding: 0; overflow-y: auto; border-radius: 3px; box-shadow: 0 1px 4px rgba(0,0,0,0.1); }
+.preview-page {
+  background: #fff; width: 100%; min-height: 11in;
+  padding: 0.5in;
+  font-family: "Calibri", "Segoe UI", sans-serif; font-size: 10pt; line-height: 1.4;
+  color: #1a1a1a; position: relative;
+  counter-reset: line;
+}
+.preview-page h1, .preview-page h2, .preview-page h3, .preview-page h4,
+.preview-page h5, .preview-page h6, .preview-page p, .preview-page li,
+.preview-page blockquote, .preview-page pre, .preview-page hr,
+.preview-page tr {
+  counter-increment: line;
+}
+.line-number-overlay {
+  position: absolute; left: 0.05in; width: 0.35in;
+  text-align: right; font-size: 7.5pt; color: #ccc;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-weight: normal; font-style: normal; text-decoration: none;
+  pointer-events: none; user-select: none;
+  line-height: 1.4; height: 0;
+}
+.line-numbers { display: none; }
+.page-break-track {
+  width: 50px; flex-shrink: 0; position: relative; overflow: hidden;
+}
+.page-break-indicator {
+  position: absolute; left: 8px;
+  color: #e03030; font-size: 11px; font-weight: 600;
+  text-align: left; font-family: "SFMono-Regular", Consolas, monospace;
+  white-space: nowrap;
+}
+
+/* Preview styling */
+.preview-page h1 { font-size: 16pt; border-bottom: none; padding-bottom: 4px; margin-top: 0; margin-bottom: 8px; font-weight: 700; }
+.preview-page h2 { font-size: 13pt; border-bottom: none; padding-bottom: 2px; margin-top: 14px; margin-bottom: 6px; font-weight: 700; }
+.preview-page h3 { font-size: 11pt; margin-top: 10px; margin-bottom: 4px; font-weight: 700; }
+.preview-page p { margin-bottom: 6px; line-height: 1.0; }
+.preview-page ul, .preview-page ol { padding-left: 20px; margin-bottom: 6px; }
+.preview-page li { margin-bottom: 1px; line-height: 1.0; }
+.preview-page table { border-collapse: collapse; width: 100%; margin: 6px 0; font-size: 9pt; }
+.preview-page th, .preview-page td { border: 1px solid #a0a0a0; padding: 3px 6px; text-align: left; line-height: 1.1; }
+.preview-page th { background: #f2f2f2; font-weight: 600; }
+.preview-page blockquote { border-left: 3px solid #d0d0d0; padding: 3px 10px; color: #555; margin: 8px 0; }
+.preview-page code { background: #f4f4f4; padding: 1px 3px; border-radius: 2px; font-size: 8.5pt; font-family: "Consolas", "Courier New", monospace; }
+.preview-page pre { background: #f6f6f6; padding: 8px; border-radius: 3px; overflow-x: auto; margin: 6px 0; font-size: 8.5pt; }
+.preview-page pre code { background: none; padding: 0; }
+.preview-page hr { border: none; border-top: 1px solid #d0d0d0; margin: 10px 0; }
+.preview-page a { color: #0563c1; text-decoration: underline; }
+.preview-page strong { font-weight: 700; }
+
+/* Toast notification */
+.toast {
+  position: fixed; bottom: 20px; right: 20px;
+  background: #1f2937; color: #fff; padding: 10px 20px;
+  border-radius: 6px; font-size: 13px; opacity: 0;
+  transition: opacity 0.3s; pointer-events: none; z-index: 999;
+}
+.toast.show { opacity: 1; }
+
+/* Preview overlay */
+.preview-overlay {
+  display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.7); z-index: 900;
+  overflow-y: auto; padding: 40px;
+  backdrop-filter: blur(4px);
+}
+.preview-overlay.active { display: flex; justify-content: center; align-items: flex-start; }
+.preview-overlay-page {
+  background: #fff; width: 8.5in; min-height: 11in; padding: 0.5in;
+  font-family: "Calibri", "Segoe UI", sans-serif; font-size: 10pt; line-height: 1.4;
+  color: #1a1a1a; border-radius: 4px; box-shadow: 0 4px 24px rgba(0,0,0,0.3);
+  position: relative;
+}
+.preview-overlay-close {
+  position: fixed; top: 16px; right: 24px; background: #fff; border: none;
+  font-size: 24px; cursor: pointer; border-radius: 50%; width: 40px; height: 40px;
+  display: flex; align-items: center; justify-content: center; z-index: 910;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+}
+.preview-overlay-close:hover { background: #f0f0f0; }
+.preview-overlay-page h1{font-size:16pt;margin-top:0;margin-bottom:8px;font-weight:700}
+.preview-overlay-page h2{font-size:13pt;margin-top:14px;margin-bottom:6px;font-weight:700}
+.preview-overlay-page h3{font-size:11pt;margin-top:10px;margin-bottom:4px;font-weight:700}
+.preview-overlay-page p{margin-bottom:6px}
+.preview-overlay-page ul,.preview-overlay-page ol{padding-left:20px;margin-bottom:6px}
+.preview-overlay-page li{margin-bottom:1px}
+.preview-overlay-page table{border-collapse:collapse;width:100%;margin:6px 0;font-size:9pt}
+.preview-overlay-page th,.preview-overlay-page td{border:1px solid #a0a0a0;padding:3px 6px;text-align:left;line-height:1.1}
+.preview-overlay-page th{background:#f2f2f2;font-weight:600}
+.preview-overlay-page blockquote{border-left:3px solid #d0d0d0;padding:3px 10px;color:#555;margin:8px 0}
+.preview-overlay-page code{background:#f4f4f4;padding:1px 3px;border-radius:2px;font-size:8.5pt;font-family:Consolas,monospace}
+.preview-overlay-page pre{background:#f6f6f6;padding:8px;border-radius:3px;overflow-x:auto;margin:6px 0;font-size:8.5pt}
+.preview-overlay-page pre code{background:none;padding:0}
+.preview-overlay-page hr{border:none;border-top:1px solid #d0d0d0;margin:10px 0}
+.preview-overlay-page a{color:#0563c1;text-decoration:underline}
+.preview-overlay-page strong{font-weight:700}
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <button class="btn-hamburger" onclick="toggleToc()">☰</button>
+  <h1>⚡ MD Editor</h1>
+  <span class="stats" id="stats">0 words · 1 page</span>
+  <div class="file-info no-file" id="file-info">
+    <div class="file-name" id="file-name-display">No file loaded</div>
+  </div>
+  <button class="btn-upload" onclick="openFile()">📂 Open</button>
+  <button class="btn-save" onclick="saveMarkdown()">💾 Save</button>
+  <button class="btn-export" onclick="showPreview()" style="background:#374151">👁 Preview</button>
+  <div class="export-group">
+    <button class="btn-export export-main" onclick="doExport()">📤 Export</button><button class="btn-export export-arrow" onclick="toggleExportMenu()">▾</button>
+    <div class="export-menu" id="export-menu">
+      <div class="export-option" data-format="html" onclick="selectFormat('html')"><span class="check">✓</span> HTML</div>
+      <div class="export-option" data-format="pdf" onclick="selectFormat('pdf')"><span class="check"></span> PDF</div>
+      <div class="export-option" data-format="word" onclick="selectFormat('word')"><span class="check"></span> Word</div>
+    </div>
+  </div>
+</div>
+
+<div class="container">
+  <div class="left-half">
+    <div class="toc-pane" id="toc-pane">
+      <ul id="toc-list"></ul>
+      <div class="toc-resizer" id="toc-resizer"></div>
+    </div>
+    <div class="editor-pane">
+      <div class="editor-content" id="editor" contenteditable="true" spellcheck="false"></div>
+    </div>
+  </div>
+  <div class="divider"></div>
+  <div class="right-half">
+    <div class="preview-pane" id="preview-pane">
+      <div class="preview-wrapper">
+        <div class="preview-page" id="preview"></div>
+      </div>
+    </div>
+    <div class="page-break-track" id="page-break-track"></div>
+  </div>
+</div>
+
+<div class="preview-overlay" id="preview-overlay">
+  <button class="preview-overlay-close" onclick="closePreview()">✕</button>
+  <div class="preview-overlay-page" id="preview-overlay-content"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const editor = document.getElementById('editor');
+const preview = document.getElementById('preview');
+const fileInfo = document.getElementById('file-info');
+const fileNameDisplay = document.getElementById('file-name-display');
+const previewPane = document.getElementById('preview-pane');
+
+let currentFileName = null;
+let originalContent = '';
+
+// Live preview
+editor.addEventListener('input', () => {
+  render();
+  updateUnsavedIndicator();
+  updateStats();
+});
+
+function getEditorText() {
+  return editor.innerText;
+}
+
+function setEditorText(text) {
+  editor.innerText = text;
+}
+
+function render() {
+  preview.innerHTML = marked.parse(getEditorText());
+  requestAnimationFrame(() => {
+    addPageBreaks();
+    addLineNumbers();
+  });
+  updateToc();
+}
+
+function addLineNumbers() {
+  // Remove existing overlays
+  preview.querySelectorAll('.line-number-overlay').forEach(el => el.remove());
+
+  const previewRect = preview.getBoundingClientRect();
+  let lineNum = 1;
+
+  // Walk through direct children of preview in DOM order
+  const children = preview.children;
+  for (let c = 0; c < children.length; c++) {
+    const child = children[c];
+    if (child.classList.contains('line-number-overlay') || child.classList.contains('page-break-indicator') || child.tagName === 'HR') continue;
+
+    if (child.tagName === 'TABLE') {
+      // For tables: one number per row
+      const rows = child.querySelectorAll('tr');
+      rows.forEach(row => {
+        const rect = row.getBoundingClientRect();
+        const top = rect.top - previewRect.top;
+        const h = rect.height;
+        const num = document.createElement('div');
+        num.className = 'line-number-overlay';
+        num.style.top = top + 'px';
+        num.style.height = h + 'px';
+        num.style.lineHeight = h + 'px';
+        num.textContent = lineNum++;
+        preview.appendChild(num);
+      });
+    } else if (child.tagName === 'UL' || child.tagName === 'OL') {
+      // For lists: count each li, with wrapped lines
+      const items = child.querySelectorAll('li');
+      items.forEach(li => {
+        lineNum = addLinesForElement(li, previewRect, lineNum);
+      });
+    } else {
+      // For everything else: count wrapped lines
+      lineNum = addLinesForElement(child, previewRect, lineNum);
+    }
+  }
+}
+
+function addLinesForElement(el, previewRect, lineNum) {
+  const rect = el.getBoundingClientRect();
+  const top = rect.top - previewRect.top;
+  const fontSize = parseFloat(window.getComputedStyle(el).fontSize);
+  const lh = parseFloat(window.getComputedStyle(el).lineHeight);
+  const effectiveLH = isNaN(lh) ? fontSize * 1.4 : lh;
+  const visualLines = Math.max(1, Math.round(rect.height / effectiveLH));
+
+  for (let i = 0; i < visualLines; i++) {
+    const num = document.createElement('div');
+    num.className = 'line-number-overlay';
+    num.style.top = (top + i * effectiveLH) + 'px';
+    num.style.height = effectiveLH + 'px';
+    num.style.lineHeight = effectiveLH + 'px';
+    num.textContent = lineNum;
+    preview.appendChild(num);
+    lineNum++;
+  }
+  return lineNum;
+}
+
+function addPageBreaks() {
+  // Remove existing indicators
+  const track = document.getElementById('page-break-track');
+  track.innerHTML = '';
+
+  // Letter size: 11in - 0.5in top - 0.5in bottom = 10in per page
+  const PAGE_HEIGHT_PX = 10 * 96; // 960px
+
+  // Get actual content height
+  const children = preview.children;
+  let contentBottom = 0;
+  for (let i = 0; i < children.length; i++) {
+    const rect = children[i].offsetTop + children[i].offsetHeight;
+    if (rect > contentBottom) contentBottom = rect;
+  }
+
+  const pageCount = Math.max(1, Math.ceil(contentBottom / PAGE_HEIGHT_PX));
+
+  // Set track height to match preview content
+  track.style.height = preview.parentElement.scrollHeight + 'px';
+
+  // Add visual page break markers in the track
+  for (let i = 1; i < pageCount; i++) {
+    const marker = document.createElement('div');
+    marker.className = 'page-break-indicator';
+    marker.style.top = (i * PAGE_HEIGHT_PX + 10) + 'px'; // +10 for preview padding
+    marker.textContent = `--< p${i + 1}`;
+    track.appendChild(marker);
+  }
+
+  // Update page count in stats
+  const statsEl = document.getElementById('stats');
+  const wordsPart = statsEl.textContent.split('·')[0].trim();
+  statsEl.textContent = `${wordsPart} · ${pageCount} page${pageCount !== 1 ? 's' : ''}`;
+
+  // Sync track scroll with preview
+  syncTrackScroll();
+}
+
+function updateStats() {
+  const text = getEditorText().trim();
+  // Strip markdown syntax to count only visible words
+  const stripped = text
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*|__/g, '')
+    .replace(/\*|_/g, '')
+    .replace(/~~(.*?)~~/g, '$1')
+    .replace(/`{1,3}[^`]*`{1,3}/g, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^\s*\d+\.\s+/gm, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '')
+    .replace(/^\|.*\|$/gm, (row) =>
+      row.replace(/\|/g, ' ').replace(/[-:]+/g, ''))
+    .replace(/^[-*_]{3,}$/gm, '')
+    .replace(/>\s?/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const words = stripped ? stripped.split(/\s+/).length : 0;
+  document.getElementById('stats').textContent = `${words.toLocaleString()} words · calculating...`;
+}
+
+// Track unsaved changes
+function updateUnsavedIndicator() {
+  if (currentFileName && getEditorText() !== originalContent) {
+    fileInfo.classList.add('unsaved');
+    fileInfo.classList.remove('no-file');
+  } else if (currentFileName) {
+    fileInfo.classList.remove('unsaved');
+    fileInfo.classList.remove('no-file');
+  }
+}
+
+async function openFile() {
+  try {
+    const [handle] = await window.showOpenFilePicker({
+      types: [{
+        description: 'Markdown Files',
+        accept: { 'text/markdown': ['.md', '.markdown'], 'text/plain': ['.txt'] }
+      }]
+    });
+    fileHandle = handle;
+    const file = await handle.getFile();
+    const content = await file.text();
+    currentFileName = file.name;
+    setEditorText(content);
+    originalContent = content;
+    render();
+    fileNameDisplay.textContent = currentFileName;
+    fileInfo.classList.remove('no-file', 'unsaved');
+    document.title = `${currentFileName} — Markdown Visualizer`;
+    updateStats();
+    showToast(`Loaded: ${currentFileName} (save-in-place enabled)`);
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      console.error('Open failed:', err);
+      showToast('Open failed — check console');
+    }
+  }
+}
+
+// Save markdown using File System Access API (shows native Save As dialog)
+let fileHandle = null;
+
+async function saveMarkdown() {
+  const content = getEditorText();
+  const filename = currentFileName || 'document.md';
+
+  try {
+    // If we already have a file handle from a previous save, write directly
+    if (fileHandle) {
+      const writable = await fileHandle.createWritable();
+      await writable.write(content);
+      await writable.close();
+    } else {
+      // Show native "Save As" dialog
+      fileHandle = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: [{
+          description: 'Markdown Files',
+          accept: { 'text/markdown': ['.md'] }
+        }]
+      });
+      const writable = await fileHandle.createWritable();
+      await writable.write(content);
+      await writable.close();
+      currentFileName = fileHandle.name;
+      fileNameDisplay.textContent = currentFileName;
+      fileInfo.classList.remove('no-file');
+    }
+    originalContent = content;
+    updateUnsavedIndicator();
+    showToast(`Saved: ${currentFileName || filename}`);
+    document.title = `${currentFileName || filename} — Markdown Visualizer`;
+  } catch (err) {
+    // User cancelled the dialog
+    if (err.name !== 'AbortError') {
+      console.error('Save failed:', err);
+      showToast('Save failed — check console');
+    }
+  }
+}
+
+// Export dropdown
+let exportFormat = 'html';
+
+function doExport() {
+  closeExportMenu();
+  if (exportFormat === 'html') exportHTML();
+  else if (exportFormat === 'pdf') exportPDF();
+  else if (exportFormat === 'word') exportWord();
+}
+
+function toggleExportMenu() {
+  document.getElementById('export-menu').classList.toggle('open');
+}
+
+function closeExportMenu() {
+  document.getElementById('export-menu').classList.remove('open');
+}
+
+function selectFormat(fmt) {
+  exportFormat = fmt;
+  // Update checkmarks
+  document.querySelectorAll('.export-option .check').forEach(el => el.textContent = '');
+  document.querySelector(`.export-option[data-format="${fmt}"] .check`).textContent = '✓';
+  closeExportMenu();
+}
+
+// Close dropdown when clicking elsewhere
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.export-group')) closeExportMenu();
+});
+
+// Export to styled HTML
+function exportHTML() {
+  const content = marked.parse(getEditorText());
+  const title = currentFileName ? currentFileName.replace(/\.md$/, '') : 'Exported Markdown';
+  const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<title>${title}</title>
+<style>
+@page { size: letter; margin: 0.5in; }
+html{background:#f0f0f0}
+body{font-family:"Calibri","Segoe UI",sans-serif;width:7.5in;margin:0.5in auto;padding:0.5in;font-size:10pt;line-height:1.4;color:#1a1a1a;position:relative;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,0.15)}
+h1{font-size:16pt;border-bottom:none;padding-bottom:4px;margin-top:0;margin-bottom:8px;font-weight:700}
+h2{font-size:13pt;border-bottom:none;padding-bottom:2px;margin-top:14px;margin-bottom:6px;font-weight:700}
+h3{font-size:11pt;margin-top:10px;margin-bottom:4px;font-weight:700}
+p{margin-bottom:6px;line-height:1.4}
+ul,ol{padding-left:20px;margin-bottom:6px}
+li{margin-bottom:1px;line-height:1.4}
+table{border-collapse:collapse;width:100%;margin:6px 0;font-size:9pt}
+th,td{border:1px solid #a0a0a0;padding:3px 6px;text-align:left;line-height:1.1}
+th{background:#f2f2f2;font-weight:600}
+blockquote{border-left:3px solid #d0d0d0;padding:3px 10px;color:#555;margin:8px 0}
+code{background:#f4f4f4;padding:1px 3px;border-radius:2px;font-size:8.5pt;font-family:"Consolas","Courier New",monospace}
+pre{background:#f6f6f6;padding:8px;border-radius:3px;overflow-x:auto;margin:6px 0;font-size:8.5pt}
+pre code{background:none;padding:0}
+hr{border:none;border-top:1px solid #d0d0d0;margin:10px 0}
+a{color:#0563c1;text-decoration:underline}
+strong{font-weight:700}
+.ln{position:absolute;left:0.05in;width:0.35in;text-align:right;font-size:7.5pt;color:#ccc;font-family:"SFMono-Regular",Consolas,monospace;font-weight:normal;font-style:normal;pointer-events:none}
+</style></head><body>${content}<script>
+(function(){var b=document.body,r=b.getBoundingClientRect(),n=1;
+function add(el){if(el.tagName==='HR')return;var rect=el.getBoundingClientRect(),top=rect.top-r.top,fs=parseFloat(getComputedStyle(el).fontSize),lh=parseFloat(getComputedStyle(el).lineHeight);if(isNaN(lh))lh=fs*1.4;var lines=Math.max(1,Math.round(rect.height/lh));for(var i=0;i<lines;i++){var d=document.createElement('div');d.className='ln';d.style.top=(top+i*lh)+'px';d.style.height=lh+'px';d.style.lineHeight=lh+'px';d.textContent=n++;b.appendChild(d);}}
+var ch=b.children;for(var c=0;c<ch.length;c++){var el=ch[c];if(el.tagName==='SCRIPT'||el.classList.contains('ln')||el.tagName==='HR')continue;if(el.tagName==='TABLE'){var rows=el.querySelectorAll('tr');rows.forEach(function(row){var rect=row.getBoundingClientRect(),top=rect.top-r.top;var d=document.createElement('div');d.className='ln';d.style.top=top+'px';d.style.height=rect.height+'px';d.style.lineHeight=rect.height+'px';d.textContent=n++;b.appendChild(d);});}else if(el.tagName==='UL'||el.tagName==='OL'){el.querySelectorAll('li').forEach(function(li){add(li);});}else{add(el);}}})();
+<\/script></body></html>`;
+
+  const blob = new Blob([html], { type: 'text/html' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = title + '.html';
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast(`Exported: ${title}.html`);
+}
+
+// Export to PDF via browser print dialog
+function exportPDF() {
+  const content = marked.parse(getEditorText());
+  const title = currentFileName ? currentFileName.replace(/\.md$/, '') : 'Exported Markdown';
+  const win = window.open('', '_blank');
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title>
+<style>
+@page { size: letter; margin: 0.5in; }
+body{font-family:"Calibri","Segoe UI",sans-serif;max-width:7.5in;margin:0 auto;padding:0;font-size:10pt;line-height:1.4;color:#1a1a1a}
+h1{font-size:16pt;margin-top:0;margin-bottom:8px;font-weight:700}
+h2{font-size:13pt;margin-top:14px;margin-bottom:6px;font-weight:700}
+h3{font-size:11pt;margin-top:10px;margin-bottom:4px;font-weight:700}
+p{margin-bottom:6px}
+ul,ol{padding-left:20px;margin-bottom:6px}
+li{margin-bottom:1px}
+table{border-collapse:collapse;width:100%;margin:6px 0;font-size:9pt}
+th,td{border:1px solid #a0a0a0;padding:3px 6px;text-align:left;line-height:1.1}
+th{background:#f2f2f2;font-weight:600}
+blockquote{border-left:3px solid #d0d0d0;padding:3px 10px;color:#555;margin:8px 0}
+code{background:#f4f4f4;padding:1px 3px;border-radius:2px;font-size:8.5pt;font-family:Consolas,monospace}
+pre{background:#f6f6f6;padding:8px;border-radius:3px;overflow-x:auto;margin:6px 0;font-size:8.5pt}
+pre code{background:none;padding:0}
+hr{border:none;border-top:1px solid #d0d0d0;margin:10px 0}
+a{color:#0563c1;text-decoration:underline}
+strong{font-weight:700}
+</style></head><body>${content}</body></html>`);
+  win.document.close();
+  setTimeout(() => { win.print(); }, 300);
+  showToast('Print/PDF dialog opened');
+}
+
+// Export to Word (.docx) via HTML blob with Word-compatible markup
+function exportWord() {
+  const text = getEditorText();
+  const title = currentFileName ? currentFileName.replace(/\.md$/, '') : 'Exported Markdown';
+  const lines = text.split('\n');
+  const { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, BorderStyle, AlignmentType, convertInchesToTwip, LineNumberRestartFormat } = docx;
+
+  const children = [];
+  let prevEmpty = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    // Skip empty lines — don't add blank paragraphs
+    if (line.trim() === '') {
+      prevEmpty = true;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^[-*_]{3,}$/.test(line.trim())) {
+      children.push(new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: 'd0d0d0' } }, spacing: { before: 60, after: 60, line: 240, lineRule: 'exactly' } }));
+      prevEmpty = false;
+      continue;
+    }
+
+    // Headings
+    const headingMatch = line.match(/^(#{1,6})\s+(.+)/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const headingText = headingMatch[2].replace(/\*\*/g, '').replace(/\*/g, '');
+      const fontSize = level === 1 ? 32 : level === 2 ? 26 : 22; // half-points: 16pt, 13pt, 11pt
+      children.push(new Paragraph({
+        children: [new TextRun({ text: headingText, bold: true, font: 'Calibri', size: fontSize, color: '1a1a1a' })],
+        spacing: { before: prevEmpty ? 120 : 0, after: 0, line: 240, lineRule: 'exactly' }
+      }));
+      prevEmpty = false;
+      continue;
+    }
+
+    // Bullet list
+    const bulletMatch = line.match(/^\s*[-*+]\s+(.+)/);
+    if (bulletMatch) {
+      children.push(new Paragraph({
+        bullet: { level: 0 },
+        children: parseInlineFormatting(bulletMatch[1]),
+        spacing: { before: 0, after: 0, line: 240, lineRule: 'exactly' },
+        indent: { left: convertInchesToTwip(0.25), hanging: convertInchesToTwip(0.25) }
+      }));
+      prevEmpty = false;
+      continue;
+    }
+
+    // Numbered list
+    const numMatch = line.match(/^\s*\d+\.\s+(.+)/);
+    if (numMatch) {
+      children.push(new Paragraph({
+        numbering: { reference: 'default-numbering', level: 0 },
+        children: parseInlineFormatting(numMatch[1]),
+        spacing: { before: 0, after: 0, line: 240, lineRule: 'exactly' },
+        indent: { left: convertInchesToTwip(0.25), hanging: convertInchesToTwip(0.25) }
+      }));
+      prevEmpty = false;
+      continue;
+    }
+
+    // Table row
+    if (/^\|/.test(line.trim())) {
+      const tableLines = [];
+      while (i < lines.length && /^\|/.test(lines[i].trim())) {
+        if (!/^\|[\s\-:|]+\|$/.test(lines[i].trim())) {
+          tableLines.push(lines[i]);
+        }
+        i++;
+      }
+      i--;
+
+      if (tableLines.length > 0) {
+        const rows = tableLines.map((tl, ri) => {
+          const isHeader = ri === 0;
+          const cells = tl.split('|').filter(c => c.trim() !== '').map(c => 
+            new TableCell({
+              children: [new Paragraph({
+                children: isHeader
+                  ? [new TextRun({ text: c.trim(), bold: true, font: 'Calibri', size: 18, color: '1a1a1a' })]
+                  : parseInlineFormatting(c.trim()),
+                spacing: { before: 0, after: 0, line: 220, lineRule: 'exactly' }
+              })],
+              shading: isHeader ? { fill: 'f2f2f2' } : undefined,
+              verticalAlign: 'center'
+            })
+          );
+          return new TableRow({ children: cells, tableHeader: isHeader });
+        });
+        children.push(new Table({
+          rows,
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          layout: 'autofit'
+        }));
+      }
+      prevEmpty = false;
+      continue;
+    }
+
+    // Regular paragraph
+    children.push(new Paragraph({
+      children: parseInlineFormatting(line),
+      spacing: { before: prevEmpty ? 60 : 0, after: 0, line: 240, lineRule: 'exactly' }
+    }));
+    prevEmpty = false;
+  }
+
+  function parseInlineFormatting(text) {
+    const runs = [];
+    const regex = /\*\*(.+?)\*\*|\*(.+?)\*|`(.+?)`|\[([^\]]+)\]\([^)]+\)|([^*`\[]+)/g;
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+      if (match[1]) runs.push(new TextRun({ text: match[1], bold: true, font: 'Calibri', size: 20, color: '1a1a1a' }));
+      else if (match[2]) runs.push(new TextRun({ text: match[2], italics: true, font: 'Calibri', size: 20, color: '1a1a1a' }));
+      else if (match[3]) runs.push(new TextRun({ text: match[3], font: 'Consolas', size: 17, color: '1a1a1a' }));
+      else if (match[4]) runs.push(new TextRun({ text: match[4], color: '0563C1', underline: {}, font: 'Calibri', size: 20 }));
+      else if (match[5]) runs.push(new TextRun({ text: match[5], font: 'Calibri', size: 20, color: '1a1a1a' }));
+    }
+    if (runs.length === 0) runs.push(new TextRun({ text, font: 'Calibri', size: 20, color: '1a1a1a' }));
+    return runs;
+  }
+
+  const doc = new Document({
+    sections: [{
+      properties: {
+        page: {
+          size: { width: convertInchesToTwip(8.5), height: convertInchesToTwip(11) },
+          margin: { top: convertInchesToTwip(0.5), bottom: convertInchesToTwip(0.5), left: convertInchesToTwip(0.5), right: convertInchesToTwip(0.5) }
+        },
+        lineNumbers: { countBy: 1, restart: LineNumberRestartFormat.CONTINUOUS }
+      },
+      children
+    }],
+    numbering: {
+      config: [{ reference: 'default-numbering', levels: [{ level: 0, format: docx.LevelFormat.DECIMAL, text: '%1.', alignment: AlignmentType.START }] }]
+    }
+  });
+
+  Packer.toBlob(doc).then(blob => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = title + '.docx';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`Exported: ${title}.docx`);
+  });
+}
+
+// Preview overlay
+function showPreview() {
+  const overlay = document.getElementById('preview-overlay');
+  const content = document.getElementById('preview-overlay-content');
+  content.innerHTML = marked.parse(getEditorText());
+  overlay.classList.add('active');
+  document.body.style.overflow = 'hidden';
+}
+
+function closePreview() {
+  const overlay = document.getElementById('preview-overlay');
+  overlay.classList.remove('active');
+  document.body.style.overflow = '';
+}
+
+// Close preview on Escape key
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closePreview();
+});
+
+// TOC resize drag
+const tocResizer = document.getElementById('toc-resizer');
+const tocPane = document.getElementById('toc-pane');
+let isResizing = false;
+
+tocResizer.addEventListener('mousedown', (e) => {
+  isResizing = true;
+  tocResizer.classList.add('active');
+  document.body.style.cursor = 'col-resize';
+  document.body.style.userSelect = 'none';
+  e.preventDefault();
+});
+
+document.addEventListener('mousemove', (e) => {
+  if (!isResizing) return;
+  const newWidth = Math.min(400, Math.max(80, e.clientX));
+  tocPane.style.width = newWidth + 'px';
+});
+
+document.addEventListener('mouseup', () => {
+  if (isResizing) {
+    isResizing = false;
+    tocResizer.classList.remove('active');
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  }
+});
+
+// TOC toggle
+function toggleToc() {
+  document.getElementById('toc-pane').classList.toggle('collapsed');
+}
+
+// Build TOC from headings in the editor
+function updateToc() {
+  const text = getEditorText();
+  const lines = text.split('\n');
+  const tocList = document.getElementById('toc-list');
+  tocList.innerHTML = '';
+
+  lines.forEach((line, idx) => {
+    const match = line.match(/^(#{1,3})\s+(.+)/);
+    if (match) {
+      const level = match[1].length;
+      const title = match[2].replace(/\*\*/g, '').replace(/\*/g, '').trim();
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.textContent = title;
+      a.className = `h${level}`;
+      a.onclick = () => scrollToLine(idx);
+      li.appendChild(a);
+      tocList.appendChild(li);
+    }
+  });
+}
+
+// Scroll editor to a specific line
+function scrollToLine(lineIdx) {
+  const editorPane = document.querySelector('.editor-pane');
+  const text = getEditorText();
+  const lines = text.split('\n');
+  const lineHeight = 18; // approximate px per line in editor
+  editorPane.scrollTop = lineIdx * lineHeight;
+}
+
+// Sync page break track with preview scroll
+function syncTrackScroll() {
+  const track = document.getElementById('page-break-track');
+  track.style.transform = `translateY(-${previewPane.scrollTop}px)`;
+}
+
+// Proportional scroll sync
+let isSyncing = false;
+const editorPane = document.querySelector('.editor-pane');
+
+editorPane.addEventListener('scroll', () => {
+  if (isSyncing) return;
+  isSyncing = true;
+  const maxScroll = editorPane.scrollHeight - editorPane.clientHeight;
+  const pct = maxScroll > 0 ? editorPane.scrollTop / maxScroll : 0;
+  const previewMax = previewPane.scrollHeight - previewPane.clientHeight;
+  previewPane.scrollTop = pct * previewMax;
+  syncTrackScroll();
+  requestAnimationFrame(() => { isSyncing = false; });
+});
+
+previewPane.addEventListener('scroll', () => {
+  if (isSyncing) return;
+  isSyncing = true;
+  const maxScroll = previewPane.scrollHeight - previewPane.clientHeight;
+  const pct = maxScroll > 0 ? previewPane.scrollTop / maxScroll : 0;
+  const editorMax = editorPane.scrollHeight - editorPane.clientHeight;
+  editorPane.scrollTop = pct * editorMax;
+  syncTrackScroll();
+  requestAnimationFrame(() => { isSyncing = false; });
+});
+
+// Keyboard shortcut: Cmd+S / Ctrl+S to save
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+    e.preventDefault();
+    saveMarkdown();
+  }
+});
+
+// Drag and drop file support
+document.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+});
+
+document.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  const items = e.dataTransfer.items;
+  if (items && items.length > 0) {
+    const item = items[0];
+    // Try File System Access API handle (enables save-in-place)
+    if (item.kind === 'file' && item.getAsFileSystemHandle) {
+      const handle = await item.getAsFileSystemHandle();
+      if (handle.kind === 'file') {
+        fileHandle = handle;
+        const file = await handle.getFile();
+        if (file.name.match(/\.(md|markdown|txt)$/i)) {
+          currentFileName = file.name;
+          const content = await file.text();
+          setEditorText(content);
+          originalContent = content;
+          render();
+          fileNameDisplay.textContent = currentFileName;
+          fileInfo.classList.remove('no-file', 'unsaved');
+          document.title = `${currentFileName} — MD Editor`;
+          updateStats();
+          showToast(`Loaded: ${currentFileName} (save-in-place enabled)`);
+          return;
+        }
+      }
+    }
+    // Fallback: regular File API (no save-in-place)
+    const file = item.getAsFile();
+    if (file && file.name.match(/\.(md|markdown|txt)$/i)) {
+      currentFileName = file.name;
+      fileHandle = null;
+      const content = await file.text();
+      setEditorText(content);
+      originalContent = content;
+      render();
+      fileNameDisplay.textContent = currentFileName;
+      fileInfo.classList.remove('no-file', 'unsaved');
+      document.title = `${currentFileName} — MD Editor`;
+      updateStats();
+      showToast(`Loaded: ${currentFileName} (read-only — use Open for save-in-place)`);
+    }
+  }
+});
+
+// Toast notification
+function showToast(message) {
+  const toast = document.getElementById('toast');
+  toast.textContent = message;
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), 2000);
+}
+
+// Start with placeholder
+setEditorText(`# Hello World
+
+Start typing markdown here, or click Upload Markdown to load a file.
+
+## Features
+- Live preview on the right
+- Upload any .md file
+- Save Markdown saves the edited .md file (⌘+S shortcut)
+- Export to HTML for sharing with others
+- Single scrollbar controls both panels
+`);
+render();
+updateStats();
+</script>
+</body>
+</html>
